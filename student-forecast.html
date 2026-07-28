@@ -1316,10 +1316,21 @@ async function saveSnapshot() {
     // Update inp-date to match saved snapshot date
     const dateInpEl = document.getElementById('inp-date');
     if (dateInpEl && savedDate) dateInpEl.value = savedDate;
-    if (savedTerm === curTerm) updateInputSectionHeader(newSnap);
+    // Immediately refresh funnel counts and forecast for the saved term
+    if (savedTerm === curTerm) {
+      loadSnapshotForTerm(savedTerm);
+      recalc();
+    }
     msg.className = 'save-msg success';
-    msg.textContent = '✓ Snapshot saved!';
-    setTimeout(closeModal, 1500);
+    msg.textContent = '✓ Snapshot saved! Refreshing...';
+    setTimeout(() => {
+      closeModal();
+      // Full re-fetch from Supabase to sync all data (historical lifts, tracking rows, etc.)
+      fetchAll().then(() => {
+        loadSnapshotForTerm(curTerm);
+        recalc();
+      });
+    }, 1500);
   } catch(e) {
     msg.className = 'save-msg error';
     msg.textContent = '✗ ' + e.message;
