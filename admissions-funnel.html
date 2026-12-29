@@ -374,6 +374,7 @@
   </div>
 </div>
 
+<script src="auth.js"></script>
 <script>
 const SUPABASE_URL = 'https://zeidgpqiczdwnuupnozm.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InplaWRncHFpY3pkd251dXBub3ptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY0MjU5NzIsImV4cCI6MjA5MjAwMTk3Mn0.VKRADdN5pdLAbYOS099e1yVdAkh2RY2tUo00119lciM';
@@ -903,6 +904,9 @@ function updateFormFields() {
   document.getElementById('year-group').style.display = type === 'term' ? 'flex' : 'none';
 }
 
+// Blank boxes are left out of a save, so they never erase a stored number.
+const readNum = id => { const n = parseInt(document.getElementById(id).value, 10); return isNaN(n) ? undefined : n; };
+
 async function saveData() {
   const btn = document.getElementById('save-btn');
   const msg = document.getElementById('save-msg');
@@ -910,11 +914,11 @@ async function saveData() {
   const ay = document.getElementById('form-ay').value;
   const term = document.getElementById('form-term').value;
   const year = parseInt(document.getElementById('form-year').value);
-  const inq  = parseInt(document.getElementById('form-inq').value) || null;
-  const app  = parseInt(document.getElementById('form-app').value) || null;
-  const adm  = parseInt(document.getElementById('form-adm').value) || null;
-  const conf = parseInt(document.getElementById('form-conf').value) || null;
-  const enr  = parseInt(document.getElementById('form-enr').value) || null;
+  const inq  = readNum('form-inq');
+  const app  = readNum('form-app');
+  const adm  = readNum('form-adm');
+  const conf = readNum('form-conf');
+  const enr  = readNum('form-enr');
 
   btn.disabled = true;
   msg.className = 'save-msg';
@@ -923,24 +927,24 @@ async function saveData() {
   try {
     if (type === 'ay') {
       const payload = { academic_year: ay, inquiries: inq, applications: app, admissions: adm, confirmed: conf, enrolled: enr };
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/enrollment_funnel_ay`, {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/enrollment_funnel_ay?on_conflict=academic_year`, {
         method: 'POST',
-        headers: { ...HEADERS, 'Prefer': 'resolution=merge-duplicates,return=representation' },
+        headers: await MercyAuth.saveHeaders(HEADERS),
         body: JSON.stringify(payload)
       });
-      if (!res.ok) throw new Error(await res.text());
-      ayData[ay] = payload;
+      if (!res.ok) throw await MercyAuth.saveError(res);
+      ayData[ay] = { ...ayData[ay], ...payload };
       if (!ayList.includes(ay)) { ayList.push(ay); ayList.sort(); buildAYButtons(); }
     } else {
       const termCode = `${year}${term === 'Fall' ? 'FA' : term === 'Spring' ? 'SP' : 'SU'}`;
       const payload = { term_code: termCode, academic_year: ay, term, term_year: year, inquiries: inq, applications: app, admissions: adm, confirmed: conf, enrolled: enr };
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/enrollment_funnel_term`, {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/enrollment_funnel_term?on_conflict=term_code`, {
         method: 'POST',
-        headers: { ...HEADERS, 'Prefer': 'resolution=merge-duplicates,return=representation' },
+        headers: await MercyAuth.saveHeaders(HEADERS),
         body: JSON.stringify(payload)
       });
-      if (!res.ok) throw new Error(await res.text());
-      termData[termCode] = payload;
+      if (!res.ok) throw await MercyAuth.saveError(res);
+      termData[termCode] = { ...termData[termCode], ...payload };
     }
 
     msg.className = 'save-msg success';

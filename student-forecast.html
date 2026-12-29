@@ -510,6 +510,7 @@
   </div>
 </div>
 
+<script src="auth.js"></script>
 <script>
 const SUPABASE_URL = 'https://zeidgpqiczdwnuupnozm.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InplaWRncHFpY3pkd251dXBub3ptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY0MjU5NzIsImV4cCI6MjA5MjAwMTk3Mn0.VKRADdN5pdLAbYOS099e1yVdAkh2RY2tUo00119lciM';
@@ -1267,6 +1268,9 @@ function closeModal() {
   document.getElementById('modal').classList.remove('open');
 }
 
+// Blank boxes are left out of a save, so they never erase a stored number.
+const readNum = id => { const n = parseInt(document.getElementById(id).value, 10); return isNaN(n) ? undefined : n; };
+
 async function saveSnapshot() {
   const btn = document.getElementById('save-btn');
   const msg = document.getElementById('save-msg');
@@ -1279,23 +1283,20 @@ async function saveSnapshot() {
     academic_year:    document.getElementById('form-ay').value,
     term:             document.getElementById('form-term').value,
     snapshot_date:    document.getElementById('form-date').value,
-    applications:     parseInt(document.getElementById('form-app').value)  || null,
-    admissions:       parseInt(document.getElementById('form-adm').value)  || null,
-    confirmed:        parseInt(document.getElementById('form-conf').value) || null,
-    enrolled:         parseInt(document.getElementById('form-enr').value)  || null,
+    applications:     readNum('form-app'),
+    admissions:       readNum('form-adm'),
+    confirmed:        readNum('form-conf'),
+    enrolled:         readNum('form-enr'),
     is_current_year:  true,
   };
 
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/funnel_weekly_tracking`, {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/funnel_weekly_tracking?on_conflict=academic_year,term,snapshot_date`, {
       method: 'POST',
-      headers: { ...HEADERS, 'Prefer': 'resolution=merge-duplicates,return=representation' },
+      headers: await MercyAuth.saveHeaders(HEADERS),
       body: JSON.stringify(payload)
     });
-    if (!res.ok) {
-      const err = await res.text();
-      throw new Error(err.substring(0, 120));
-    }
+    if (!res.ok) throw await MercyAuth.saveError(res);
     trackData.push(payload);
     // Update localStorage and sbLatestSnapshot with the saved snapshot date
     const savedDate = document.getElementById('form-date').value;

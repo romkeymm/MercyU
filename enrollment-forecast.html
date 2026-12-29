@@ -481,6 +481,7 @@
   </div>
 </div>
 
+<script src="auth.js"></script>
 <script>
 // ══════════════════════════════════════════════════════════════════
 // DATA — seeded from Enrollment Reconciliation spreadsheet
@@ -779,9 +780,9 @@ let inputOverrides = {};
 async function sbUpsert(ay, transitionType, fields) {
   try {
     const payload = { academic_year: ay, transition_type: transitionType, ...fields };
-    const res = await fetch(`${SB_URL}/rest/v1/enrollment_reconciliation`, {
+    const res = await fetch(`${SB_URL}/rest/v1/enrollment_reconciliation?on_conflict=academic_year,transition_type`, {
       method: 'POST',
-      headers: SB_HDR,
+      headers: await MercyAuth.saveHeaders(SB_HDR),
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
@@ -1072,6 +1073,7 @@ async function saveOfficialCount(inp) {
   const transType    = inp.dataset.type;
   const rawVal       = inp.value.trim();
   const val          = rawVal === '' ? null : parseInt(rawVal, 10);
+  if (rawVal === inp.defaultValue.trim()) return; // nothing changed, so nothing to save
 
   // Update the in-memory seed data so Reconciliation view picks it up immediately
   const datasets = { fall_to_spring: F2S, spring_to_summer: S2SU, summer_to_fall: SU2F };
@@ -1094,23 +1096,22 @@ async function saveOfficialCount(inp) {
     inp.style.background = '#FFFDF5';
     try {
       const payload = { academic_year: ay, transition_type: transType, official_end: val, is_forecast: false };
-      const res = await fetch(`${SB_URL}/rest/v1/enrollment_reconciliation`, {
+      const res = await fetch(`${SB_URL}/rest/v1/enrollment_reconciliation?on_conflict=academic_year,transition_type`, {
         method: 'POST',
-        headers: SB_HDR,
+        headers: await MercyAuth.saveHeaders(SB_HDR),
         body: JSON.stringify(payload),
       });
       if (res.ok) {
+        inp.defaultValue = rawVal;
         inp.style.background = '#E8F5E0'; // green flash = saved
         setTimeout(() => { inp.style.background = '#FFFDF5'; }, 1200);
         setStatus('live', `Official count saved to Supabase · ${ay} ${transType.replace(/_/g,' ')} = ${val}`);
       } else {
-        const err = await res.text();
-        console.warn('Save official count error:', err);
-        inp.style.background = '#FDECEA';
-        setTimeout(() => { inp.style.background = '#FFFDF5'; }, 1500);
+        throw await MercyAuth.saveError(res);
       }
     } catch(e) {
       console.warn('Supabase save failed:', e);
+      setStatus('warn', e.message);
       inp.style.background = '#FDECEA';
       setTimeout(() => { inp.style.background = '#FFFDF5'; }, 1500);
     }
@@ -1858,10 +1859,12 @@ function attachTargetSavers() {
       updateKPIsAndSummary();
     });
 
-    // Persist to Supabase on blur (when user tabs/clicks away)
+    // Persist to Supabase on blur (when user tabs/clicks away), only if it changed
+    let before = '';
+    el.addEventListener('focus', () => { before = el.value; });
     el.addEventListener('blur', async () => {
       const val = parseInt(el.value);
-      if (isNaN(val)) return;
+      if (isNaN(val) || el.value === before) return;
 
       // Flash gold while saving
       el.style.borderColor = 'var(--gold)';
@@ -1873,9 +1876,9 @@ function attachTargetSavers() {
           transition_type: termToTransition[term],
           budget_target:   val,
         };
-        const res = await fetch(`${SB_URL}/rest/v1/enrollment_reconciliation`, {
+        const res = await fetch(`${SB_URL}/rest/v1/enrollment_reconciliation?on_conflict=academic_year,transition_type`, {
           method:  'POST',
-          headers: SB_HDR,
+          headers: await MercyAuth.saveHeaders(SB_HDR),
           body:    JSON.stringify(payload),
         });
         if (res.ok) {
@@ -1885,7 +1888,7 @@ function attachTargetSavers() {
           setStatus('live', `Budget target saved · ${term} ${curAY} = ${val.toLocaleString()} · ${new Date().toLocaleTimeString()}`);
           setTimeout(() => { el.style.borderColor = 'var(--gold)'; el.style.background = '#FFFDF5'; }, 1400);
         } else {
-          throw new Error(await res.text());
+          throw await MercyAuth.saveError(res);
         }
       } catch(e) {
         // Red flash = error
@@ -1893,6 +1896,7 @@ function attachTargetSavers() {
         el.style.background  = '#FDECEA';
         setTimeout(() => { el.style.borderColor = 'var(--gold)'; el.style.background = '#FFFDF5'; }, 1800);
         console.warn('Budget target save failed:', e);
+        setStatus('warn', e.message);
       }
     });
   });
@@ -2021,6 +2025,9 @@ async function onActualsTransitionChange() {
   }
 }
 
+// Blank boxes are left out of a save, so they never erase a stored number.
+const readNum = id => { const n = parseInt(document.getElementById(id).value, 10); return isNaN(n) ? null : n; };
+
 async function saveActuals() {
   const btn = document.getElementById('act-save-btn');
   const msg = document.getElementById('act-save-msg');
@@ -2030,12 +2037,12 @@ async function saveActuals() {
 
   const ay         = document.getElementById('act-ay').value;
   const transition = document.getElementById('act-transition').value;
-  const startVal   = parseInt(document.getElementById('act-start').value) || null;
-  const endVal     = parseInt(document.getElementById('act-end').value) || null;
-  const grads      = parseInt(document.getElementById('act-grads').value) || null;
-  const nonRet     = parseInt(document.getElementById('act-nonret').value) || null;
-  const others     = parseInt(document.getElementById('act-others').value) || null;
-  const newStu     = parseInt(document.getElementById('act-newstudents').value) || null;
+  const startVal   = readNum('act-start');
+  const endVal     = readNum('act-end');
+  const grads      = readNum('act-grads');
+  const nonRet     = readNum('act-nonret');
+  const others     = readNum('act-others');
+  const newStu     = readNum('act-newstudents');
   const censusDate = document.getElementById('act-date').value || null;
 
   if (!endVal) {
@@ -2061,6 +2068,7 @@ async function saveActuals() {
     official_end:     endVal,
     graduates:        gradsNeg,
     grad_pct:         gradPct,
+    max_to_return:    maxReturn,
     non_returning:    nonRetNeg,
     nr_pct:           nrPct,
     retained:         retained,
@@ -2070,16 +2078,16 @@ async function saveActuals() {
     census_date:      censusDate,
     is_forecast:      false,
   };
+  Object.keys(payload).forEach(k => { if (payload[k] == null) delete payload[k]; });
 
   try {
-    const res = await fetch(`${SB_URL}/rest/v1/enrollment_reconciliation`, {
+    const res = await fetch(`${SB_URL}/rest/v1/enrollment_reconciliation?on_conflict=academic_year,transition_type`, {
       method: 'POST',
-      headers: SB_HDR,
+      headers: await MercyAuth.saveHeaders(SB_HDR),
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      const err = await res.text();
-      throw new Error(err.substring(0, 150));
+      throw await MercyAuth.saveError(res);
     }
 
     // Merge into in-memory seed data immediately
